@@ -146,7 +146,8 @@ def _neutralize_legacy(
 
 
 def _sample_unique_bipartite_graph(
-    target_tau: int, extra_edge_prob: float, rng: random.Random, min_degree: int = 0
+    target_tau: int, extra_edge_prob: float, rng: random.Random, min_degree: int = 0,
+    *, preserve_cover_ids: bool = False,
 ) -> tuple[list[str], list[list[str]]]:
     """Sample a bipartite graph with strict Hall surplus so C*=left is the unique MVC."""
     left = [f"v{i}" for i in range(target_tau)]
@@ -171,6 +172,8 @@ def _sample_unique_bipartite_graph(
     rng.shuffle(edges)
     vertices = left + right
     rng.shuffle(vertices)
+    if preserve_cover_ids:
+        return vertices, edges
     return _neutralize_legacy(vertices, edges, rng)
 
 
@@ -268,6 +271,7 @@ def _sample_candidate_graph(
     *,
     prefer_general_small: bool = False,
     min_degree: int = 0,
+    preserve_cover_ids: bool = False,
 ) -> tuple[list[str], list[list[str]]]:
     """Dispatch graph sampling; degree-constrained paths plant a matching."""
     if prefer_general_small and not unique_cover and not min_degree:
@@ -275,7 +279,9 @@ def _sample_candidate_graph(
     if slack > 0 or check_nontriviality:
         return _sample_split_cover_bipartite_graph(target_tau, slack, unique_cover, rng, min_degree)
     if unique_cover:
-        return _sample_unique_bipartite_graph(target_tau, 0.25, rng, min_degree)
+        return _sample_unique_bipartite_graph(
+            target_tau, 0.25, rng, min_degree, preserve_cover_ids=preserve_cover_ids
+        )
     return _sample_bipartite_graph(target_tau, 0.3, rng, min_degree)
 
 
@@ -333,6 +339,7 @@ def _synthesize_core(
     prefer_general_small: bool = False,
     min_degree: int = 0,
     frontier: bool = False,
+    preserve_cover_ids: bool = False,
 ) -> tuple[dict, dict, object]:
     """
     Internal: find a valid SAT+UNSAT pair.
@@ -367,6 +374,7 @@ def _synthesize_core(
             rng,
             prefer_general_small=prefer_general_small,
             min_degree=min_degree,
+            preserve_cover_ids=preserve_cover_ids,
         )
 
         candidate = {
@@ -438,6 +446,7 @@ def synthesize(
     prefer_general_small: bool = False,
     min_degree: int = 0,
     frontier: bool = False,
+    preserve_cover_ids: bool = False,
 ) -> dict:
     """Return a certified SAT spec with tau == target_tau."""
     certified, _twin, _result_unsat = _synthesize_core(
@@ -451,6 +460,7 @@ def synthesize(
         prefer_general_small=prefer_general_small,
         min_degree=min_degree,
         frontier=frontier,
+        preserve_cover_ids=preserve_cover_ids,
     )
     return certified
 
@@ -467,6 +477,7 @@ def synthesize_pair(
     prefer_general_small: bool = False,
     min_degree: int = 0,
     frontier: bool = False,
+    preserve_cover_ids: bool = False,
 ) -> tuple[dict, dict]:
     """Return (certified SAT dict, certified UNSAT dict)."""
     sat_dict, twin, result_unsat = _synthesize_core(
@@ -480,6 +491,7 @@ def synthesize_pair(
         prefer_general_small=prefer_general_small,
         min_degree=min_degree,
         frontier=frontier,
+        preserve_cover_ids=preserve_cover_ids,
     )
     unsat_dict = _certify_unsat(twin, result_unsat)
     CertifiedBipartiteVertexCoverSpec.model_validate(unsat_dict)
@@ -519,7 +531,7 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         type=int,
         default=None,
         dest="target_tau",
-        help="Minimum vertex cover size tau. Default: 2 (frontier: at least 6).",
+        help="Minimum vertex cover size tau. Default: 2 (frontier: at least 10).",
     )
     parser.add_argument(
         "--seed",
@@ -567,7 +579,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if target_tau is None:
             degree = resolve_min_degree(args.min_degree, args.frontier)
             mixed = args.frontier or args.check_nontriviality
-            target_tau = max(2, 2 * degree if mixed else degree)
+            target_tau = (
+                max(10, 2 * degree + 2) if args.frontier
+                else max(2, 2 * degree if mixed else degree)
+            )
         sat_spec, unsat_spec = synthesize_pair(
             target_tau=target_tau,
             seed=args.seed,

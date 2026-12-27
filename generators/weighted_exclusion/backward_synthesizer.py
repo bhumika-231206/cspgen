@@ -88,8 +88,8 @@ def _sample_bipartite_graph(
     rng: random.Random,
     min_degree: int = 0,
 ) -> tuple[list[str], list[list[str]], dict[str, float]]:
-    n_left = rng.randint(max(2, min_degree), max(4, min_degree))
-    n_right = rng.randint(max(2, min_degree), max(4, min_degree))
+    n_left = rng.randint(max(2, min_degree), max(4, min_degree + 2))
+    n_right = rng.randint(max(2, min_degree), max(4, min_degree + 2))
     left = [f"L{i}" for i in range(n_left)]
     right = [f"R{i}" for i in range(n_right)]
     weights: dict[str, float] = {v: float(rng.randint(1, 5)) for v in left + right}
@@ -291,7 +291,7 @@ def _try_candidate(
     min_degree: int = 0,
     frontier: bool = False,
 ) -> tuple[dict, dict, object] | None:
-    if frontier:
+    if frontier or (min_degree > 0 and (check_nontriviality or slack > 0)):
         entities, edges, weights = _sample_frontier_graph(
             rng, target_cut_weight, min_degree, slack
         )
@@ -385,14 +385,17 @@ def _synthesize_core(
 
     min_degree = resolve_min_degree(min_degree, frontier)
     check_nontriviality = check_nontriviality or frontier
+    mixed = frontier or (min_degree > 0 and (check_nontriviality or slack > 0))
     if target_cut_weight is not None:
-        required_weight = 2 * min_degree if frontier else min_degree
+        required_weight = 2 * min_degree if mixed else min_degree
         if target_cut_weight < required_weight:
             raise ValueError(
                 f"target_cut_weight must be >= {required_weight} for min_degree={min_degree}"
             )
-        if frontier and not float(target_cut_weight).is_integer():
-            raise ValueError("frontier requires an integer target_cut_weight")
+        if mixed and not float(target_cut_weight).is_integer():
+            raise ValueError("mixed-side sampling requires an integer target_cut_weight")
+        if check_nontriviality and target_cut_weight - deficit < 1:
+            raise ValueError("target_cut_weight - deficit must be >= 1")
 
     rng = random.Random(seed)
 

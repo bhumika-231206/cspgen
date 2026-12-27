@@ -4,6 +4,7 @@ import json
 import random
 import subprocess
 import sys
+from pathlib import Path
 
 import networkx as nx
 import pytest
@@ -16,6 +17,7 @@ from generators.weighted_exclusion.backward_synthesizer import _neutralize_weigh
 from generators.weighted_exclusion.backward_synthesizer import (
     synthesize_pair as weighted_pair,
 )
+from scripts.macro_dag.synthesize_dag import synthesize_dag
 from theories.bipartite_vertex_cover.certifying_verifier import (
     verify_candidate as verify_bipartite_vertex_cover,
 )
@@ -28,6 +30,7 @@ from theories.weighted_exclusion.certifying_verifier import (
     verify_candidate as verify_weighted,
 )
 from theories.weighted_exclusion.solver import WeightedExclusionTheory
+from theories.weighted_exclusion.verifier import verify as verify_weighted_consensus
 from verifiers.gates import run_gates
 
 
@@ -147,6 +150,8 @@ def test_weighted_frontier_pair(
     assert sat["weights"] == unsat["weights"]
     assert verify_weighted(sat) == (True, "")
     assert verify_weighted(unsat) == (True, "")
+    assert verify_weighted_consensus(sat, require_cert=True)
+    assert verify_weighted_consensus(unsat, require_cert=True)
     theory = WeightedExclusionTheory()
     assert run_gates(
         sat,
@@ -267,4 +272,71 @@ def test_frontier_cli(theory: str, tmp_path) -> None:
     unsat = json.loads((tmp_path / "sat_unsat.json").read_text())
     assert json.loads(run.stdout)["ok"]
     assert sat["sat"] and not unsat["sat"]
+    if theory == "bipartite_vertex_cover":
+        assert sat["tau"] >= 10
     assert all(d >= 3 for _, d in _graph(sat).degree())
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("degree,slack,gate", [(3, 0.0, True), (4, 1.5, False)])
+def test_weighted_exclusion_degree_with_gate_or_slack(
+    seed: int, degree: int, slack: float, gate: bool
+) -> None:
+    sat, unsat = weighted_pair(
+        target_cut_weight=14, seed=seed, min_degree=degree,
+        slack=slack, check_nontriviality=gate,
+    )
+    graph = _graph(sat)
+    assert nx.is_connected(graph)
+    assert min(d for _, d in graph.degree()) >= degree
+    assert sat["cut_weight"] == 14
+    assert sat["budget"] == 14 + slack
+    assert verify_weighted_consensus(sat, require_cert=True)
+    assert verify_weighted_consensus(unsat, require_cert=True)
+
+
+def test_bipartite_vertex_cover_default_frontier_diversity() -> None:
+    graphs = []
+    for seed in range(30):
+        sat, _ = bipartite_vertex_cover_pair(target_tau=10, frontier=True, seed=seed)
+        graph = _graph(sat)
+        if not any(nx.is_isomorphic(graph, previous) for previous in graphs):
+            graphs.append(graph)
+    assert len(graphs) >= 25
+
+
+@pytest.mark.parametrize("seed", [0, 42])
+@pytest.mark.parametrize("name", [
+    "hourglass_t31_t11_t22b_t22a_t12b",
+    "diamond_t22b_t11_t21_t22a",
+])
+def test_bipartite_vertex_cover_fixed_entity_set_alignment(
+    seed: int, name: str, tmp_path: Path
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    skeleton = root / "configs" / "macro_dag" / f"{name}.json"
+    sat, unsat = synthesize_dag(str(skeleton), name, seed=seed, output_dir=tmp_path)
+    assert Path(sat).is_file()
+    assert Path(unsat).is_file()
+
+
+@pytest.mark.parametrize("theory,args", [
+    ("bipartite_vertex_cover", ["--target-tau", "5"]),
+    ("weighted_exclusion", ["--target-cut-weight", "6", "--min-degree", "4"]),
+])
+def test_frontier_invalid_arguments_json(theory: str, args: list[str]) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "cspgen", "synthesize", "--theory", theory,
+         "--frontier", *args, "--json"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    envelope = json.loads(result.stdout)
+    assert not envelope["ok"]
+    assert envelope["error_code"] == "INVALID_ARGS"
+    assert not envelope["retryable"]
+
+
+def test_weighted_exclusion_frontier_impossible_twin_budget() -> None:
+    with pytest.raises(ValueError, match="target_cut_weight - deficit"):
+        weighted_pair(target_cut_weight=6, frontier=True, deficit=6, max_retries=1)

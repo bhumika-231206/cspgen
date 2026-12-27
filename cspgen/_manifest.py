@@ -92,7 +92,7 @@ STAGES: list[dict[str, Any]] = [
                 "critical_path_max":       {"type": "integer", "description": "[critical_path_scheduling only] Maximum critical path length"},
                 "duration_range": {"type": "string", "description": "[critical_path_scheduling only] Task duration range lo,hi (default: 1,5)"},
                 "horizon":      {"type": "integer", "description": "[temporal_clause_logic only] Time horizon T in 1..5 (steps 0..T)"},
-                "target_tau":   {"type": "integer", "description": "[bipartite_vertex_cover only] Target minimum vertex cover size tau (default: 2, adjusted for degree-constrained generation)."},
+                "target_tau":   {"type": "integer", "description": "[bipartite_vertex_cover only] Target minimum vertex cover size tau (default: 2, frontier: at least 10, adjusted for degree-constrained generation)."},
                 "target_cut_weight": {"type": "number", "description": "[weighted_exclusion only] Target minimum weighted cover weight."},
                 "frontier":     {"type": "boolean", "default": False, "description": "[bipartite_vertex_cover, weighted_exclusion] Require mixed-side covers, Gate 4 and minimum degree >= 3."},
                 "min_degree":   {"type": "integer", "minimum": 0, "default": 0, "description": "[bipartite_vertex_cover, weighted_exclusion] Minimum vertex degree."},

@@ -3,6 +3,8 @@
 import random
 from collections.abc import Sequence
 
+import networkx as nx
+
 
 def resolve_min_degree(min_degree: int, frontier: bool) -> int:
     """Frontier always excludes degree-zero, degree-one and degree-two vertices."""
@@ -104,11 +106,36 @@ def split_cover_graph(
     li = [f"li{i}" for i in range(b + extra_left)]
     edges = _populate_split_half(lc, ri, unique_cover, min_degree, rng)
     edges += _populate_split_half(rc, li, unique_cover, min_degree, rng)
-    edges.extend(zip(lc, rc, strict=False))
-    # Connect surplus cover vertices to the other half as well.
+    bridge_left, bridge_right = lc[:], rc[:]
+    if min_degree:
+        rng.shuffle(bridge_left)
+        rng.shuffle(bridge_right)
+    edges.extend(zip(bridge_left, bridge_right, strict=False))
     if len(rc) > len(lc):
-        edges.extend((lc[0], v) for v in rc[len(lc) :])
+        edges.extend((bridge_left[0], v) for v in bridge_right[len(lc) :])
     elif len(lc) > len(rc):
-        edges.extend((u, rc[0]) for u in lc[len(rc) :])
+        edges.extend((u, bridge_right[0]) for u in bridge_left[len(rc) :])
+    if min_degree:
+        existing = set(edges)
+        edges.extend(
+            (u, v) for u in lc for v in rc
+            if (u, v) not in existing and rng.random() < 0.25
+        )
+    # Every component contains a cover vertex. Join components through
+    # cover-to-cover cross edges: no new uncovered edge can raise tau.
+    graph = nx.Graph()
+    graph.add_nodes_from(lc + rc + ri + li)
+    graph.add_edges_from(edges)
+    components = list(nx.connected_components(graph))
+    root = next(c for c in components if lc[0] in c)
+    root_right = [v for v in rc if v in root]
+    for component in components:
+        if component is root:
+            continue
+        left_cover = [v for v in lc if v in component]
+        if left_cover:
+            edges.append((rng.choice(left_cover), rng.choice(root_right)))
+        else:
+            edges.append((lc[0], rng.choice([v for v in rc if v in component])))
     matching = list(zip(lc, ri, strict=False)) + list(zip(rc, li, strict=False))
     return lc + rc + ri + li, edges, matching
